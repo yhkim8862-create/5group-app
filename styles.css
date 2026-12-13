@@ -604,6 +604,7 @@ button { cursor: pointer; border: 0; background: none; }
 .person-chip { font-size: 11.5px; background: #F2F5FA; color: #4C5C74; border-radius: 6px; padding: 3px 7px; }
 .person-chip.a { background: var(--ok-wash); color: #17724A; }
 .person-chip.b { background: var(--no-wash); color: #A63A35; }
+.person-chip.on { background: var(--navy-wash, #E8EEF8); color: var(--navy, #12233E); border: 1px solid #C7D4E8; }
 
 /* 토스트 */
 .toast {

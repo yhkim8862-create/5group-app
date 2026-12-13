@@ -11,7 +11,7 @@ const CONFIG = {
   API: 'https://script.google.com/macros/s/AKfycbwcy63TfpcEVlK-KbQySCiaLjPrIEJEmw5ua4N7iTi6jqsTcLjuvLs2XCLWDupSpb7V/exec',
   KEY: 'g5-2027-yunine',
   BIBLE: 'https://yhkim8862-create.github.io/52men-bible/',
-  VERSION: '1.1.0',
+  VERSION: '1.1.1',
   TIMEOUT: 25000,
   /* Firebase 프로젝트 g5-notice-pwa — 공개되어도 되는 웹 앱 구성값 */
   FIREBASE: {
@@ -91,6 +91,8 @@ const S = {
     mode: '',
     roles: [],
     dept: '',
+    memberIds: [],       // 특정 인물 발송
+    memberQuery: '',
     rsvp: null,       // null = 종류 기본값
   },
   records: null,
@@ -182,7 +184,18 @@ function rolesLabel(roles) {
   return uniq(labels).join(', ');
 }
 
-function targetLabel(targetDept, roles) {
+function targetLabel(targetDept, roles, memberIds) {
+  const ids = uniq(arr(memberIds));
+  if (ids.length) {
+    const names = ids
+      .map((id) => (arr(S.roster.members).find((m) => m.memberId === id) || {}).name || '')
+      .filter(Boolean);
+    const head = names.length
+      ? `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` 외 ${names.length - 2}명` : ''}`
+      : `${ids.length}명 지정`;
+    const scope = !targetDept || targetDept === ALL || targetDept === LEADER_DEPT ? '' : `${targetDept} · `;
+    return `${scope}👤 ${head}`;
+  }
   const list = uniq(arr(roles));
   const isAll = !targetDept || targetDept === ALL || targetDept === LEADER_DEPT;
   if (!list.length) return isAll ? '5그룹 전체' : `${targetDept} · 전체`;
@@ -196,6 +209,28 @@ function isManager() {
 function isLeader() {
   const p = S.admin && S.admin.session && S.admin.session.permission;
   return p === 'GROUP_LEADER' || p === 'MASTER';
+}
+
+/** 서버가 알려 준 관리자 권한(직분 자동 / 코드)을 상태·배지에 바로 반영합니다. */
+function applyManager(manager, member) {
+  if (manager && manager.isManager) {
+    const keptCode = S.admin && S.admin.code ? S.admin.code : '';
+    S.admin = {
+      code: keptCode,
+      auto: !keptCode,
+      session: {
+        memberId: (member && member.memberId) || '',
+        name: (member && member.name) || manager.name || '',
+        department: manager.department || (member && member.department) || '',
+        role: (member && member.role) || manager.role || '',
+        permission: manager.permission || 'MEMBER',
+      },
+    };
+    store.set('g5.admin', S.admin);
+  } else if (S.admin && S.admin.auto) {
+    S.admin = null;
+    store.del('g5.admin');
+  }
 }
 
 /* ───────────── API ───────────── */
@@ -271,6 +306,15 @@ async function apiPost(payload) {
   } finally { t.done(); }
 }
 
+/** 관리자 기능 요청 본문 — 세션 토큰(직분 자동) + 입력한 기관 코드가 있으면 함께 보냅니다. */
+function adminBody(extra) {
+  const body = Object.assign({}, extra);
+  const token = sessionToken();
+  if (token) body.token = token;
+  if (S.admin && S.admin.code) body.adminCode = S.admin.code;
+  return body;
+}
+
 /* ───────────── 데이터 불러오기 ───────────── */
 async function loadDirectory() {
   try {
@@ -316,9 +360,7 @@ async function loadContent(opts) {
   S.loading = true;
   renderNotices();
   try {
-    const data = S.admin && S.admin.code
-      ? await apiPost(Object.assign({ action: 'list', adminCode: S.admin.code }, base))
-      : await apiPost(Object.assign({ action: 'list' }, base));
+    const data = await apiPost(adminBody({ action: 'list' }));
     S.notices = arr(data.notices).map(normalizeNotice);
     S.schedule = arr(data.schedule);
     S.content = { notices: S.notices, schedule: S.schedule, at: Date.now() };
@@ -362,6 +404,7 @@ function normalizeNotice(n) {
     authorDept: String(n.authorDept || ''),
     targetDept: String(n.targetDept || ALL),
     targetRoles: arr(n.targetRoles).map(String),
+    targetMemberIds: arr(n.targetMemberIds).map(String),
     rsvpEnabled: Boolean(n.rsvpEnabled),
     createdAt: String(n.createdAt || ''),
     myRsvp: n.myRsvp && n.myRsvp.status
@@ -407,6 +450,11 @@ async function openApp(firstTime) {
   applyChrome();
   if (!firstTime) return;
   await loadContent({ force: true });
+  if (isManager() && !arr(S.roster.members).length) {
+    await loadRoster();
+    if (S.tab === 'members') renderMembers();
+    if (S.tab === 'admin') renderAdmin();
+  }
 }
 
 function openGate(dept) {
@@ -549,9 +597,17 @@ async function doLogin(name) {
     S.gateDept = '';
     S.gateQuery = '';
     S.hints = [];
+    // 회장·실장·5그룹장은 코드 없이 관리자 권한이 바로 열립니다.
+    S.admin = null;
+    store.del('g5.admin');
+    applyManager(res.manager, res.member);
     closeSheet();
     await openApp(true);
-    toast(`${res.member.department === LEADER_DEPT ? '5그룹장' : res.member.department} · ${res.member.name}님 환영합니다`);
+    toast(
+      res.manager && res.manager.isManager
+        ? `${res.member.name}님 환영합니다 · ${permissionLabel(res.manager.permission)} 권한이 열렸습니다`
+        : `${res.member.department === LEADER_DEPT ? '5그룹장' : res.member.department} · ${res.member.name}님 환영합니다`
+    );
     if (res.mustChangePw) openChangePasswordSheet({ forced: true });
   } catch (e) {
     if (btn) btn.disabled = false;
@@ -687,7 +743,7 @@ function noticeCard(n) {
   const tags = [
     `<span class="tag cat-${esc(n.category)}">${esc(n.category)}</span>`,
     n.pinned ? '<span class="tag pin">필독</span>' : '',
-    mine ? '<span class="tag mine">내 기관</span>' : `<span class="tag target">${esc(targetLabel(n.targetDept, n.targetRoles))}</span>`,
+    mine ? '<span class="tag mine">내 기관</span>' : `<span class="tag target">${esc(targetLabel(n.targetDept, n.targetRoles, n.targetMemberIds))}</span>`,
   ].filter(Boolean).join('');
 
   const me = n.myRsvp;
@@ -767,7 +823,7 @@ function renderNoticeSheet(n) {
   const lede = [
     `<span class="tag cat-${esc(n.category)}">${esc(n.category)}</span>`,
     n.pinned ? '<span class="tag pin">필독</span>' : '',
-    `<span class="tag target">${esc(targetLabel(n.targetDept, n.targetRoles))}</span>`,
+    `<span class="tag target">${esc(targetLabel(n.targetDept, n.targetRoles, n.targetMemberIds))}</span>`,
   ].filter(Boolean).join(' ');
 
   const rsvpPanel = n.rsvpEnabled ? `
@@ -823,7 +879,7 @@ function renderNoticeSheet(n) {
 
 async function togglePin(n) {
   try {
-    await apiPost({ action: 'setPinned', adminCode: S.admin.code, id: n.id, pinned: !n.pinned });
+    await apiPost(adminBody({ action: 'setPinned', id: n.id, pinned: !n.pinned }));
     n.pinned = !n.pinned;
     toast(n.pinned ? '필독으로 올렸습니다' : '필독을 해제했습니다');
     renderNotices();
@@ -840,7 +896,7 @@ async function deleteNotice(n) {
   });
   if (!ok) return;
   try {
-    await apiPost({ action: 'deleteNotice', adminCode: S.admin.code, id: n.id });
+    await apiPost(adminBody({ action: 'deleteNotice', id: n.id }));
     S.notices = S.notices.filter((x) => x.id !== n.id);
     closeSheet();
     renderNotices();
@@ -894,7 +950,7 @@ function summaryHtml(sum, opts) {
       <div class="count-box b"><b>${counts.absent}</b><span>불참</span></div>
       <div class="count-box"><b>${counts.pending}</b><span>미응답</span></div>
     </div>
-    <p class="hint">대상 ${counts.total}명 · ${esc(targetLabel(sum.targetDept, String(sum.targetRoles || '').split(',').filter(Boolean)))}</p>
+    <p class="hint">대상 ${counts.total}명 · ${esc(targetLabel(sum.targetDept, String(sum.targetRoles || '').split(',').filter(Boolean), String(sum.targetMemberIds || '').split(',').filter(Boolean)))}</p>
     ${full && deptBars ? `<div class="sheet-section"><h3>기관별</h3>${deptBars}</div>` : ''}
     ${full ? (sum.canSeeNames === false
       ? '<p class="hint">이름별 명단은 기관 임원에게만 보입니다.</p>'
@@ -1048,7 +1104,7 @@ function openMemberEdit(memberId) {
         if (!ok) return;
         resetPw.disabled = true;
         try {
-          await apiPost({ action: 'resetMemberPassword', adminCode: S.admin.code, memberId: m.memberId });
+          await apiPost(adminBody({ action: 'resetMemberPassword', memberId: m.memberId }));
           toast(`${m.name}님 비밀번호를 1234로 초기화했습니다`);
           resetPw.disabled = false;
         } catch (e) {
@@ -1059,13 +1115,12 @@ function openMemberEdit(memberId) {
       const save = $('#memberSave');
       if (!save) return;
       save.addEventListener('click', async () => {
-        const payload = {
+        const payload = adminBody({
           action: 'updateMember',
-          adminCode: S.admin.code,
           memberId: m.memberId,
           name: $('#editName').value.trim(),
           role: $('#editRole').value,
-        };
+        });
         if (leader && $('#editDept')) payload.department = $('#editDept').value;
         if (!payload.name) { toast('이름을 비울 수 없습니다', 'error'); return; }
         save.disabled = true;
@@ -1105,20 +1160,30 @@ function writeTarget() {
   const w = S.write;
   const deptAdmin = !isLeader();
   const adminDept = S.admin && S.admin.session ? S.admin.session.department : '';
+  if (w.mode === 'people') {
+    return {
+      targetDept: deptAdmin ? adminDept : ALL,
+      roles: [],
+      memberIds: w.memberIds.slice(),
+    };
+  }
   if (deptAdmin) {
     return {
       targetDept: adminDept,
       roles: w.mode === 'deptRoles' ? w.roles : [],
+      memberIds: [],
     };
   }
-  if (w.mode === 'all') return { targetDept: ALL, roles: [] };
-  if (w.mode === 'heads') return { targetDept: ALL, roles: HEAD_ROLES.slice() };
-  if (w.mode === 'roles') return { targetDept: ALL, roles: w.roles };
-  if (w.mode === 'dept') return { targetDept: w.dept || '', roles: w.mode === 'deptRoles' ? w.roles : [] };
-  return { targetDept: ALL, roles: [] };
+  if (w.mode === 'all') return { targetDept: ALL, roles: [], memberIds: [] };
+  if (w.mode === 'heads') return { targetDept: ALL, roles: HEAD_ROLES.slice(), memberIds: [] };
+  if (w.mode === 'roles') return { targetDept: ALL, roles: w.roles, memberIds: [] };
+  if (w.mode === 'dept') return { targetDept: w.dept || '', roles: w.mode === 'deptRoles' ? w.roles : [], memberIds: [] };
+  return { targetDept: ALL, roles: [], memberIds: [] };
 }
 
-function estimateAudience(targetDept, roles) {
+function estimateAudience(targetDept, roles, memberIds) {
+  const ids = arr(memberIds);
+  if (ids.length) return uniq(ids).length;
   return arr(S.roster.members).filter((m) => {
     if (targetDept && targetDept !== ALL && m.department !== targetDept) return false;
     if (roles.length && !roles.includes(m.role)) return false;
@@ -1132,9 +1197,9 @@ function renderAdmin() {
     S.write.mode = defaultMode();
     if (isLeader()) S.write.dept = '';
   }
-  const deptModes = ['deptAll', 'deptRoles'];
+  const deptModes = ['deptAll', 'deptRoles', 'people'];
   if (!isLeader() && !deptModes.includes(S.write.mode)) S.write.mode = 'deptAll';
-  if (isLeader() && deptModes.includes(S.write.mode)) S.write.mode = 'all';
+  if (isLeader() && (S.write.mode === 'deptAll' || S.write.mode === 'deptRoles')) S.write.mode = 'all';
   $('#adminTabs').querySelectorAll('button').forEach((b) => {
     b.classList.toggle('active', b.dataset.adminTab === adminTab);
     b.setAttribute('aria-selected', String(b.dataset.adminTab === adminTab));
@@ -1153,8 +1218,8 @@ function renderWrite() {
   const leader = isLeader();
   const adminDept = S.admin.session.department;
   const modes = leader
-    ? [['all', '5그룹 전체'], ['heads', '기관장만'], ['roles', '직분별'], ['dept', '특정 기관']]
-    : [['deptAll', `${adminDept} 전체`], ['deptRoles', `${adminDept} 직분별`]];
+    ? [['all', '5그룹 전체'], ['heads', '기관장만'], ['roles', '직분별'], ['dept', '특정 기관'], ['people', '👤 특정 인물만']]
+    : [['deptAll', `${adminDept} 전체`], ['deptRoles', `${adminDept} 직분별`], ['people', '👤 특정 인물만']];
 
   $('#adminWrite').innerHTML = `
     <div class="panel">
@@ -1249,11 +1314,84 @@ function rsvpEffective() {
   return RSVP_CATEGORIES.includes(S.write.category);
 }
 
+/** 지명 발송 대상 후보 — 그룹장은 전체, 기관장은 본인 기관 */
+function peoplePool() {
+  const all = arr(S.roster.members);
+  if (isLeader()) return all;
+  const dept = S.admin && S.admin.session ? S.admin.session.department : '';
+  return all.filter((m) => m.department === dept);
+}
+
+function peopleMatches() {
+  const q = S.write.memberQuery.trim();
+  return peoplePool()
+    .slice()
+    .sort((a, b) =>
+      a.department.localeCompare(b.department, 'ko') ||
+      roleOrder(a.role) - roleOrder(b.role) ||
+      a.name.localeCompare(b.name, 'ko'))
+    .filter((m) => !q || m.name.includes(q) || m.memberId.includes(q));
+}
+
+function renderPeopleTarget() {
+  const box = $('#targetDetail');
+  if (!box) return;
+  const scope = isLeader() ? '5그룹 전체' : S.admin.session.department;
+  box.innerHTML = `
+    <div class="field">
+      <label for="peopleQuery">이름 검색</label>
+      <input type="text" id="peopleQuery" value="${esc(S.write.memberQuery)}" autocomplete="off" placeholder="이름 또는 교적ID">
+      <div class="hint">${esc(scope)} 회원 중에서 고릅니다. 여러 명을 고를 수 있습니다.</div>
+    </div>
+    <div id="peoplePicked"></div>
+    <div id="peopleResults"></div>`;
+  const input = $('#peopleQuery');
+  if (input) {
+    input.addEventListener('input', () => {
+      S.write.memberQuery = input.value;
+      renderPeopleLists();
+    });
+  }
+  renderPeopleLists();
+}
+
+/** 고른 회원 칩과 검색 결과만 다시 그립니다(검색칸의 초점·글자는 그대로). */
+function renderPeopleLists() {
+  const picked = $('#peoplePicked');
+  const results = $('#peopleResults');
+  if (!picked || !results) return;
+  const ids = S.write.memberIds;
+  const chosen = ids
+    .map((id) => arr(S.roster.members).find((m) => m.memberId === id))
+    .filter(Boolean);
+  picked.innerHTML = chosen.length
+    ? `<div class="person-chips" style="margin:8px 0">${chosen
+        .map((m) => `<button class="person-chip on" data-unpick-id="${esc(m.memberId)}">${esc(m.name)} ✕</button>`)
+        .join('')}</div>`
+    : '<p class="hint" style="margin:8px 0">아직 고른 회원이 없습니다.</p>';
+  const matches = peopleMatches()
+    .filter((m) => !ids.includes(m.memberId))
+    .slice(0, 30);
+  results.innerHTML = matches.length
+    ? `<div class="opt-row" style="flex-wrap:wrap">${matches
+        .map(
+          (m) =>
+            `<button class="opt small" data-pick-id="${esc(m.memberId)}">${esc(m.name)}<span style="color:#98A6BA;font-size:11px"> ${esc(deptShort(m.department))}</span></button>`
+        )
+        .join('')}</div>`
+    : '<p class="hint">해당하는 회원이 없습니다.</p>';
+}
+
 function renderTargetDetail() {
   const box = $('#targetDetail');
   if (!box) return;
   const leader = isLeader();
   const mode = S.write.mode;
+
+  if (mode === 'people') {
+    renderPeopleTarget();
+    return;
+  }
 
   const roleChips = (selected) => `
     <div class="opt-row" id="roleRow" style="margin-top:8px">
@@ -1300,6 +1438,22 @@ function renderTargetDetail() {
 
 /** 직분 칩 — #targetDetail 에 한 번만 위임으로 연결합니다(칩은 계속 다시 그려지므로). */
 function onRoleChipClick(e) {
+  const pick = e.target.closest('[data-pick-id]');
+  if (pick) {
+    const id = pick.dataset.pickId;
+    if (id && !S.write.memberIds.includes(id)) S.write.memberIds.push(id);
+    updateWriteDynamic();
+    const input = $('#peopleQuery');
+    if (input) input.focus();
+    return;
+  }
+  const unpick = e.target.closest('[data-unpick-id]');
+  if (unpick) {
+    const id = unpick.dataset.unpickId;
+    S.write.memberIds = S.write.memberIds.filter((x) => x !== id);
+    updateWriteDynamic();
+    return;
+  }
   const all = e.target.closest('[data-roles-all]');
   if (all) {
     S.write.roles = S.write.roles.length === ROLES.length ? [] : ROLES.slice();
@@ -1329,9 +1483,10 @@ function updateWriteDynamic() {
   const est = $('#estimateNum');
   if (est) {
     const t = writeTarget();
-    est.textContent = estimateAudience(t.targetDept, t.roles);
+    est.textContent = estimateAudience(t.targetDept, t.roles, t.memberIds);
   }
-  renderTargetDetail();
+  if (S.write.mode === 'people') renderPeopleLists();
+  else renderTargetDetail();
 }
 
 async function sendNotice() {
@@ -1340,13 +1495,16 @@ async function sendNotice() {
   if (!title) { toast('제목을 입력해 주세요', 'error'); return; }
   if (!body) { toast('내용을 입력해 주세요', 'error'); return; }
   const target = writeTarget();
-  if (!target.targetDept) { toast('발송할 기관을 골라 주세요', 'error'); return; }
+  if (S.write.mode === 'people' && !arr(target.memberIds).length) {
+    toast('보낼 회원을 한 명 이상 골라 주세요', 'error'); return;
+  }
+  if (!target.targetDept && !arr(target.memberIds).length) { toast('발송할 기관을 골라 주세요', 'error'); return; }
   if ((S.write.mode === 'roles' || S.write.mode === 'deptRoles') && !target.roles.length) {
     toast('발송할 직분을 하나 이상 골라 주세요', 'error'); return;
   }
 
-  const label = targetLabel(target.targetDept, target.roles);
-  const count = estimateAudience(target.targetDept, target.roles);
+  const label = targetLabel(target.targetDept, target.roles, target.memberIds);
+  const count = estimateAudience(target.targetDept, target.roles, target.memberIds);
   const ok = await confirmSheet({
     title: '공지를 발송할까요?',
     message: `대상: ${label} · 명단 기준 ${count}명\n\n${title}\n\n발송 후에는 회원 앱에 바로 보입니다.`,
@@ -1358,23 +1516,32 @@ async function sendNotice() {
   btn.disabled = true;
   btn.textContent = '발송 중…';
   try {
-    const res = await apiPost({
-      action: 'createNotice',
-      adminCode: S.admin.code,
-      title,
-      body,
-      category: S.write.category,
-      pinned: S.write.pinned,
-      targetDept: target.targetDept,
-      targetRoles: target.roles.join(','),
-      rsvpEnabled: rsvpEffective(),
-      sendPush: true,
-    });
-    toast('공지를 보냈습니다 · ' + targetLabel(res.targetDept, String(res.targetRoles || '').split(',').filter(Boolean)));
+    const res = await apiPost(
+      adminBody({
+        action: 'createNotice',
+        title,
+        body,
+        category: S.write.category,
+        pinned: S.write.pinned,
+        targetDept: target.targetDept,
+        targetRoles: target.roles.join(','),
+        targetMemberIds: arr(target.memberIds).join(','),
+        rsvpEnabled: rsvpEffective(),
+        sendPush: true,
+      })
+    );
+    toast(
+      '공지를 보냈습니다 · ' +
+        (arr(target.memberIds).length
+          ? targetLabel(res.targetDept, String(res.targetRoles || '').split(',').filter(Boolean), String(res.targetMemberIds || '').split(',').filter(Boolean))
+          : targetLabel(res.targetDept, String(res.targetRoles || '').split(',').filter(Boolean)))
+    );
     S.write.title = '';
     S.write.body = '';
     S.write.pinned = false;
     S.write.rsvp = null;
+    S.write.memberIds = [];
+    S.write.memberQuery = '';
     writeRendered = false;
     renderWrite();
     S.recordsAt = 0;
@@ -1397,7 +1564,7 @@ async function loadRecords(force) {
   }
   box.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
   try {
-    const data = await apiPost({ action: 'rsvpStats', adminCode: S.admin.code });
+    const data = await apiPost(adminBody({ action: 'rsvpStats' }));
     S.records = arr(data.notices);
     S.recordsAt = Date.now();
     renderRecords();
@@ -1419,7 +1586,7 @@ function renderRecords() {
     ${rows.map((r) => `
       <button class="stat-row" data-record="${esc(r.id)}">
         <h3>${esc(r.title)}</h3>
-        <div class="sub">${esc(targetLabel(r.targetDept, String(r.targetRoles || '').split(',').filter(Boolean)))} · ${esc(relativeTime(r.createdAt))}</div>
+        <div class="sub">${esc(targetLabel(r.targetDept, String(r.targetRoles || '').split(',').filter(Boolean), String(r.targetMemberIds || '').split(',').filter(Boolean)))} · ${esc(relativeTime(r.createdAt))}</div>
         <div class="stat-nums">
           <span class="stat-pill a">참석 ${r.counts.attend}</span>
           <span class="stat-pill b">불참 ${r.counts.absent}</span>
@@ -1442,7 +1609,7 @@ async function openRecord(id) {
       try {
         const data = await apiGet({ action: 'getRsvpSummary', noticeId: id });
         $('#sheetTitle').textContent = data.title || '회신 현황';
-        $('#sheetBody .sheet-sub').textContent = targetLabel(data.targetDept, String(data.targetRoles || '').split(',').filter(Boolean));
+        $('#sheetBody .sheet-sub').textContent = targetLabel(data.targetDept, String(data.targetRoles || '').split(',').filter(Boolean), String(data.targetMemberIds || '').split(',').filter(Boolean));
         $('#recordSummary').innerHTML = summaryHtml(data, { full: true });
       } catch (e) {
         $('#recordSummary').innerHTML = `<p class="hint">${esc(e.message || '불러오지 못했습니다')}</p>`;
@@ -1476,7 +1643,7 @@ function openProfileSheet() {
     <div class="sheet-actions">
       ${S.profile ? '<button class="ghost-wide" id="changePw">비밀번호 변경</button>' : ''}
       <button class="ghost-wide" id="changeProfile">${S.profile ? '다른 사람으로 로그인' : '로그인'}</button>
-      <button class="ghost-wide" id="adminEntry">${S.admin ? '관리자 코드 관리' : '관리자 코드 입력'}</button>
+      <button class="ghost-wide" id="adminEntry">${S.admin ? '관리자 권한 보기' : '관리자 코드 입력'}</button>
       <button class="ghost-wide" id="installGuide">홈 화면에 추가하는 방법</button>
       <button class="ghost-wide" id="reloadAll">새로고침</button>
     </div>
@@ -1647,17 +1814,18 @@ function bindForegroundPush() {
 
 function openAdminSheet() {
   const logged = Boolean(S.admin && S.admin.session);
+  const auto = Boolean(S.admin && S.admin.auto);
   openSheet(`
-    <h2 id="sheetTitle">관리자 코드</h2>
-    <p class="sheet-sub">기관장·5그룹장 코드를 넣으면 회원관리와 공지 발송이 열립니다. 코드는 기관 임원에게 문의하세요.</p>
-    ${logged ? `<p class="hint" style="margin-bottom:12px">지금 ${esc(S.admin.session.name)} · ${esc(permissionLabel(S.admin.session.permission))}${S.admin.session.permission === 'DEPT_ADMIN' ? ' · ' + esc(S.admin.session.department) : ''} 로 열려 있습니다.</p>` : ''}
+    <h2 id="sheetTitle">관리자 권한</h2>
+    <p class="sheet-sub">회장·실장·5그룹장은 본인 비밀번호로 로그인하면 관리자 권한이 자동으로 열립니다. 부회장·총무·서기 등 다른 임원이 대신 쓸 때만 아래 기관 코드를 넣어 주세요.</p>
+    ${logged ? `<p class="hint" style="margin-bottom:12px">지금 ${esc(S.admin.session.name)} · ${esc(permissionLabel(S.admin.session.permission))}${S.admin.session.permission === 'DEPT_ADMIN' ? ' · ' + esc(S.admin.session.department) : ''} 로 열려 있습니다.${auto ? ' (직분으로 자동 열림)' : ''}</p>` : ''}
     <div class="field">
-      <label for="adminCode">코드</label>
-      <input type="text" id="adminCode" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="예: 기관 코드">
+      <label for="adminCode">기관 코드 (보조)</label>
+      <input type="text" id="adminCode" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="예: 52nam2027">
     </div>
     <div class="sheet-actions">
-      <button class="primary-btn" id="adminLoginBtn">확인</button>
-      ${logged ? '<button class="ghost-wide" id="adminOff">관리자 로그아웃</button>' : ''}
+      <button class="primary-btn" id="adminLoginBtn">코드로 열기</button>
+      ${logged && !auto ? '<button class="ghost-wide" id="adminOff">관리자 권한 닫기</button>' : ''}
     </div>
   `, {
     onOpen: () => {
@@ -1668,7 +1836,7 @@ function openAdminSheet() {
         btn.disabled = true;
         try {
           const res = await apiPost({ action: 'adminLogin', adminCode: code });
-          S.admin = { code, session: res.session };
+          S.admin = { code, auto: false, session: res.session };
           store.set('g5.admin', S.admin);
           closeSheet();
           applyChrome();
@@ -1676,6 +1844,7 @@ function openAdminSheet() {
           await loadContent({ force: true });
           toast(`${res.session.name} · ${permissionLabel(res.session.permission)} 권한이 열렸습니다`);
           if (S.tab === 'admin') { writeRendered = false; renderAdmin(); }
+          if (S.tab === 'members') renderMembers();
         } catch (e) {
           btn.disabled = false;
           toast(e.message || '코드가 맞지 않습니다', 'error');
@@ -1967,6 +2136,7 @@ function start() {
       .then(async (res) => {
         S.profile = Object.assign({}, res.member, { token, mustChangePw: Boolean(res.mustChangePw) });
         store.set('g5.profile', S.profile);
+        applyManager(res.manager, res.member);
         applyChrome();
         await openApp(true);
         if (noticeParam) {
