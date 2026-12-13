@@ -636,3 +636,18 @@ button { cursor: pointer; border: 0; background: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ── 숫자 4자리 비밀번호 입력 ───────────────────────────── */
+.field input.pin {
+  letter-spacing: 10px;
+  text-align: center;
+  font-size: 22px;
+  font-weight: 700;
+  padding-left: 14px;
+}
+.field input.pin::placeholder {
+  letter-spacing: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #9FB0C8;
+}

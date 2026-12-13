@@ -501,7 +501,7 @@ function openLoginSheet(name) {
     <p class="sheet-sub">${esc(dept === LEADER_DEPT ? '5그룹장' : dept)} · 숫자 4자리 비밀번호</p>
     <div class="field">
       <label for="loginPw">비밀번호</label>
-      <input type="password" id="loginPw" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="••••" style="letter-spacing:8px;text-align:center;font-size:22px">
+      <input class="pin" type="password" id="loginPw" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="숫자 4자리">
       <div class="hint">처음 비밀번호는 <b>1234</b> 입니다. 들어가면 새 비밀번호로 바꿀 수 있어요.</div>
     </div>
     <div class="field" id="loginIdField" hidden>
@@ -573,15 +573,15 @@ function openChangePasswordSheet(opts) {
     <p class="sheet-sub">숫자 4자리로 정합니다. 잊으면 기관 임원이 1234로 초기화할 수 있어요.</p>
     <div class="field">
       <label for="pwNow">지금 비밀번호</label>
-      <input type="password" id="pwNow" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="••••" style="letter-spacing:8px;text-align:center;font-size:22px">
+      <input class="pin" type="password" id="pwNow" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="숫자 4자리">
     </div>
     <div class="field">
       <label for="pwNew">새 비밀번호</label>
-      <input type="password" id="pwNew" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="••••" style="letter-spacing:8px;text-align:center;font-size:22px">
+      <input class="pin" type="password" id="pwNew" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="새 비밀번호">
     </div>
     <div class="field">
       <label for="pwNew2">새 비밀번호 한 번 더</label>
-      <input type="password" id="pwNew2" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="••••" style="letter-spacing:8px;text-align:center;font-size:22px">
+      <input class="pin" type="password" id="pwNew2" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="한 번 더">
     </div>
     <div class="sheet-actions">
       <button class="primary-btn" id="pwSave">저장</button>
