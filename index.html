@@ -14,7 +14,7 @@
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icons/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./styles.css?v=1.0.0-b4">
+<link rel="stylesheet" href="./styles.css?v=1.1.0-b5">
 <script>
 /* 화면 오류 수집(진단용): 브라우저 콘솔 오류를 기기에 남겨 두고, 지원 시 확인합니다. */
 window.__g5errors = [];
@@ -153,11 +153,11 @@ window.addEventListener('unhandledrejection', function (e) { window.__g5errors.p
           <button class="gate-back" id="gateBack" aria-label="기관 다시 선택">‹</button>
           <strong id="gateDeptName"></strong>
         </div>
-        <input type="search" id="gateSearch" placeholder="이름 검색" autocomplete="off" enterkeyhint="search">
+        <input type="search" id="gateSearch" placeholder="이름 입력 (예: 김영헌)" autocomplete="off" enterkeyhint="search">
         <div class="name-list" id="gateNames"></div>
       </div>
 
-      <p class="gate-note" id="gateNote">한 번 고르면 이 기기에 저장됩니다. 오른쪽 위 이름 배지로 언제든 바꿀 수 있어요.</p>
+      <p class="gate-note" id="gateNote">기관을 고르고 이름을 입력하면 비밀번호를 물어봅니다. 처음 비밀번호는 1234이고, 들어가면 바로 바꿀 수 있어요.</p>
       <button class="gate-admin" id="gateAdmin">관리자 코드 입력</button>
     </div>
   </div>
@@ -176,6 +176,8 @@ window.addEventListener('unhandledrejection', function (e) { window.__g5errors.p
   </noscript>
 </div>
 
-<script src="./app.js?v=1.0.0-b4"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js" defer></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js" defer></script>
+<script src="./app.js?v=1.1.0-b5"></script>
 </body>
 </html>

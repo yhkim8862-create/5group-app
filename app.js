@@ -1,7 +1,8 @@
 /* 연세중앙교회 남전도회 5그룹 — PWA 앱
- * 백엔드: Google Sheets + Apps Script v2.3.0 (이미 배포된 웹 앱)
- * 공개 JS 에는 앱 키(API_KEY)만 있습니다. 기관 코드·마스터 코드는 넣지 않고
- * 사용자가 입력한 값을 서버 adminLogin 으로만 검증합니다.
+ * 백엔드: Google Sheets + Apps Script v2.5.0 (이미 배포된 웹 앱)
+ * 공개 JS 에는 앱 키(API_KEY)·Firebase 웹 구성값만 있습니다. 기관 코드·마스터 코드·
+ * 서비스 계정 키는 넣지 않고, 입력한 값은 서버에서만 검증합니다.
+ * 로그인: 기관 → 이름 → 숫자 4자리 비밀번호(처음 1234) → 서버가 세션 토큰 발급.
  */
 'use strict';
 
@@ -10,8 +11,19 @@ const CONFIG = {
   API: 'https://script.google.com/macros/s/AKfycbwcy63TfpcEVlK-KbQySCiaLjPrIEJEmw5ua4N7iTi6jqsTcLjuvLs2XCLWDupSpb7V/exec',
   KEY: 'g5-2027-yunine',
   BIBLE: 'https://yhkim8862-create.github.io/52men-bible/',
-  VERSION: '1.0.0',
+  VERSION: '1.1.0',
   TIMEOUT: 25000,
+  /* Firebase 프로젝트 g5-notice-pwa — 공개되어도 되는 웹 앱 구성값 */
+  FIREBASE: {
+    apiKey: 'AIzaSyBX4kLXDyDlXieYIAf4S9VMnzax0iZ_nFU',
+    authDomain: 'g5-notice-pwa.firebaseapp.com',
+    projectId: 'g5-notice-pwa',
+    storageBucket: 'g5-notice-pwa.firebasestorage.app',
+    messagingSenderId: '531749777987',
+    appId: '1:531749777987:web:56a88a66173409a8eedaf6',
+  },
+  VAPID_KEY:
+    'BPGrgtKfjOWWmTX-yQ6Ul9E5w6878zU5x13F48kmxhy4eHSnInks7YIIdGzC4HaVo49DrBoH-_l4xNldV_7EVvU',
 };
 
 const ALL = 'ALL';
@@ -51,9 +63,12 @@ const store = {
 
 /* ───────────── 상태 ───────────── */
 const S = {
-  profile: store.get('g5.profile', null),
+  profile: store.get('g5.profile', null),       // { memberId, name, department, role, permission, token }
   admin: store.get('g5.admin', null),          // { code, session }
-  roster: store.get('g5.roster', { members: [], departments: [], at: 0 }),
+  roster: { members: [], departments: [], at: 0 },
+  directory: [],                               // 로그인 전 기관 목록(이름만)
+  hints: [],                                   // 이름 힌트
+  hintQuery: '',
   content: store.get('g5.content', null),      // 마지막 성공 응답
   notices: [],
   schedule: [],
@@ -80,7 +95,12 @@ const S = {
   },
   records: null,
   recordsAt: 0,
+  push: { supported: false, state: 'unknown', token: '', error: '' },
 };
+
+function sessionToken() {
+  return (S.profile && S.profile.token) || '';
+}
 
 /* ───────────── 작은 도구 ───────────── */
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -186,9 +206,35 @@ async function readJson(res) {
     throw new Error('서버 응답을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
   }
   if (!data || data.ok === false) {
-    throw new Error((data && data.message) || '요청을 처리하지 못했습니다.');
+    const err = new Error((data && data.message) || '요청을 처리하지 못했습니다.');
+    if (data) {
+      err.needId = Boolean(data.needId);
+      err.locked = Boolean(data.locked);
+      err.expired = Boolean(data.expired);
+      err.needLogin = Boolean(data.needLogin);
+    }
+    if (data && (data.expired || data.needLogin) && sessionToken() && data.action !== 'memberLogin') {
+      setTimeout(onSessionLost, 0);
+    }
+    throw err;
   }
   return data;
+}
+
+function onSessionLost() {
+  S.profile = null;
+  S.admin = null;
+  S.roster = { members: [], departments: S.roster.departments || [], at: 0 };
+  S.notices = [];
+  S.schedule = [];
+  S.content = null;
+  store.del('g5.profile');
+  store.del('g5.admin');
+  store.del('g5.content');
+  applyChrome();
+  setTab('notices');
+  openGate('');
+  toast('로그인이 만료되었습니다. 다시 로그인해 주세요', 'error');
 }
 
 function withTimeout(promise) {
@@ -226,12 +272,24 @@ async function apiPost(payload) {
 }
 
 /* ───────────── 데이터 불러오기 ───────────── */
-async function loadRoster() {
-  if (!S.roster || !arr(S.roster.members).length) {
-    S.roster = { members: [], departments: [], at: 0 };
-  }
+async function loadDirectory() {
   try {
-    const data = await apiGet({ action: 'roster' });
+    const data = await apiGet({ action: 'directory' });
+    S.directory = arr(data.departments).map((d) => (typeof d === 'string'
+      ? { department: d, members: 0 }
+      : { department: String(d.department || ''), members: Number(d.members || 0) }))
+      .filter((d) => d.department);
+    S.roster.departments = S.directory.map((d) => d.department);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function loadRoster() {
+  if (!sessionToken()) return false;
+  try {
+    const data = await apiGet({ action: 'roster', token: sessionToken() });
     S.roster = {
       members: arr(data.members).map((m) => ({
         memberId: String(m.memberId || ''),
@@ -244,7 +302,6 @@ async function loadRoster() {
       at: Date.now(),
       version: data.version || '',
     };
-    store.set('g5.roster', S.roster);
     return true;
   } catch (e) {
     if (arr(S.roster.members).length) return true;
@@ -253,19 +310,15 @@ async function loadRoster() {
 }
 
 async function loadContent(opts) {
-  if (!S.profile) return false;
+  if (!S.profile || !sessionToken()) return false;
   const force = opts && opts.force;
-  const base = {
-    department: S.profile.department,
-    role: S.profile.role,
-    memberId: S.profile.memberId,
-  };
+  const base = { token: sessionToken() };
   S.loading = true;
   renderNotices();
   try {
     const data = S.admin && S.admin.code
       ? await apiPost(Object.assign({ action: 'list', adminCode: S.admin.code }, base))
-      : await apiGet(Object.assign({ action: 'list' }, base));
+      : await apiPost(Object.assign({ action: 'list' }, base));
     S.notices = arr(data.notices).map(normalizeNotice);
     S.schedule = arr(data.schedule);
     S.content = { notices: S.notices, schedule: S.schedule, at: Date.now() };
@@ -327,8 +380,8 @@ function setTab(tab) {
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   if (tab === 'bible') loadBible();
-  if (tab === 'members') renderMembers();
-  if (tab === 'admin') renderAdmin();
+  if (tab === 'members') { renderMembers(); if (isManager()) loadRoster().then(renderMembers); }
+  if (tab === 'admin') { renderAdmin(); if (isManager() && !arr(S.roster.members).length) loadRoster().then(() => { writeRendered = false; renderAdmin(); }); }
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
@@ -365,11 +418,9 @@ function openGate(dept) {
   renderGate();
 }
 
-/* ───────────── 소속 선택 ───────────── */
+/* ───────────── 로그인(기관 → 이름 → 비밀번호) ───────────── */
 function gateDepartments() {
-  const list = arr(S.roster.departments).filter(Boolean);
-  if (!list.length) return [];
-  return list;
+  return S.directory.map((d) => d.department).filter(Boolean);
 }
 
 function renderGate() {
@@ -383,10 +434,10 @@ function renderGate() {
   if (!dept) {
     step1.hidden = false;
     step2.hidden = true;
-    $('#gateNote').textContent = '한 번 고르면 이 기기에 저장됩니다. 오른쪽 위 이름 배지로 언제든 바꿀 수 있어요.';
+    $('#gateNote').textContent = '기관을 고르고 이름을 입력하면 비밀번호를 물어봅니다. 처음 비밀번호는 1234이고, 들어가면 바로 바꿀 수 있어요.';
     const box = $('#gateDepts');
     if (!depts.length) {
-      box.innerHTML = '<p class="gate-note" style="grid-column:1/-1;text-align:center">명단을 불러오는 중…</p>';
+      box.innerHTML = '<p class="gate-note" style="grid-column:1/-1;text-align:center">기관 목록을 불러오는 중…</p>';
     } else {
       box.innerHTML = depts.map((d) => {
         const label = d === LEADER_DEPT ? '5그룹장' : d;
@@ -399,31 +450,184 @@ function renderGate() {
   step1.hidden = true;
   step2.hidden = false;
   $('#gateDeptName').textContent = dept === LEADER_DEPT ? '5그룹장' : dept;
-  $('#gateNote').textContent = '이름을 누르면 바로 시작합니다.';
-  const q = S.gateQuery.trim();
-  const members = arr(S.roster.members)
-    .filter((m) => m.department === dept)
-    .filter((m) => !q || m.name.includes(q) || m.memberId.includes(q))
-    .sort((a, b) => roleOrder(a.role) - roleOrder(b.role) || a.name.localeCompare(b.name, 'ko'));
+  $('#gateNote').textContent = '이름을 입력하고 비밀번호(숫자 4자리)를 넣으면 들어갑니다.';
 
-  $('#gateNames').innerHTML = members.length
-    ? members.map((m) => `
-      <button class="name-item" data-member="${esc(m.memberId)}">
-        <span>${esc(m.name)}</span>
-        <small>${esc(m.role || '회원')}${m.role && m.role !== '회원' ? '' : ''}</small>
+  const q = S.gateQuery.trim();
+  const box = $('#gateNames');
+  if (!q) {
+    box.innerHTML = '<p class="gate-note" style="padding:16px;text-align:center">이름을 입력하면 명단에서 찾아 드립니다.</p>';
+    return;
+  }
+  if (S.hintQuery !== q) {
+    box.innerHTML = '<p class="gate-note" style="padding:16px;text-align:center">찾는 중…</p>';
+    return;
+  }
+  const names = arr(S.hints);
+  box.innerHTML = names.length
+    ? names.map((name) => `
+      <button class="name-item" data-name="${esc(name)}">
+        <span>${esc(name)}</span>
+        <small>비밀번호 입력</small>
       </button>`).join('')
-    : '<p class="gate-note" style="padding:16px;text-align:center">해당하는 이름이 없습니다.</p>';
+    : `<p class="gate-note" style="padding:12px 16px;text-align:center">'${esc(q)}' 이름을 찾지 못했습니다.</p>
+       <button class="name-item" data-name="${esc(q)}"><span>${esc(q)}</span><small>이 이름으로 계속</small></button>`;
 }
 
-function chooseProfile(memberId) {
-  const m = arr(S.roster.members).find((x) => x.memberId === memberId);
-  if (!m) return;
-  S.profile = { memberId: m.memberId, name: m.name, department: m.department, role: m.role };
-  store.set('g5.profile', S.profile);
-  S.gateDept = '';
-  S.gateQuery = '';
-  openApp(true);
-  toast(`${m.department === LEADER_DEPT ? '5그룹장' : m.department} · ${m.name}님 환영합니다`);
+let hintTimer = null;
+function scheduleHints() {
+  clearTimeout(hintTimer);
+  const dept = S.gateDept;
+  const q = S.gateQuery.trim();
+  if (!dept || !q) { S.hints = []; S.hintQuery = q; renderGate(); return; }
+  hintTimer = setTimeout(async () => {
+    try {
+      const data = await apiGet({ action: 'nameHints', department: dept, q });
+      if (S.gateDept !== dept || S.gateQuery.trim() !== q) return;
+      S.hints = arr(data.names).map(String);
+      S.hintQuery = q;
+    } catch (e) {
+      S.hints = [];
+      S.hintQuery = q;
+    }
+    renderGate();
+  }, 220);
+}
+
+function openLoginSheet(name) {
+  const dept = S.gateDept;
+  if (!dept || !name) return;
+  openSheet(`
+    <h2 id="sheetTitle">${esc(name)}</h2>
+    <p class="sheet-sub">${esc(dept === LEADER_DEPT ? '5그룹장' : dept)} · 숫자 4자리 비밀번호</p>
+    <div class="field">
+      <label for="loginPw">비밀번호</label>
+      <input type="password" id="loginPw" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="••••" style="letter-spacing:8px;text-align:center;font-size:22px">
+      <div class="hint">처음 비밀번호는 <b>1234</b> 입니다. 들어가면 새 비밀번호로 바꿀 수 있어요.</div>
+    </div>
+    <div class="field" id="loginIdField" hidden>
+      <label for="loginId">교적ID</label>
+      <input type="text" id="loginId" inputmode="numeric" autocomplete="off" placeholder="같은 이름이 여러 명일 때 입력">
+    </div>
+    <div class="sheet-actions">
+      <button class="primary-btn" id="loginBtn">들어가기</button>
+    </div>
+  `, {
+    onOpen: () => {
+      const pw = $('#loginPw');
+      pw.focus();
+      pw.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); doLogin(name); }
+      });
+      pw.addEventListener('input', () => {
+        pw.value = pw.value.replace(/\D/g, '').slice(0, 4);
+      });
+      $('#loginBtn').addEventListener('click', () => doLogin(name));
+    },
+  });
+}
+
+async function doLogin(name) {
+  const dept = S.gateDept;
+  const pwEl = $('#loginPw');
+  const idEl = $('#loginId');
+  const btn = $('#loginBtn');
+  const password = pwEl ? pwEl.value.trim() : '';
+  if (!/^\d{4}$/.test(password)) { toast('비밀번호는 숫자 4자리입니다', 'error'); if (pwEl) pwEl.focus(); return; }
+  const payload = { action: 'memberLogin', department: dept, name, password };
+  if (idEl && idEl.value.trim()) payload.memberId = idEl.value.trim();
+  payload.device = String(navigator.userAgent || '').slice(0, 100);
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiPost(payload);
+    S.profile = Object.assign({}, res.member, { token: res.token, mustChangePw: Boolean(res.mustChangePw) });
+    store.set('g5.profile', S.profile);
+    store.del('g5.roster');
+    store.del('g5.content');
+    S.content = null;
+    S.notices = [];
+    S.schedule = [];
+    S.gateDept = '';
+    S.gateQuery = '';
+    S.hints = [];
+    closeSheet();
+    await openApp(true);
+    toast(`${res.member.department === LEADER_DEPT ? '5그룹장' : res.member.department} · ${res.member.name}님 환영합니다`);
+    if (res.mustChangePw) openChangePasswordSheet({ forced: true });
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    if (e && e.needId) {
+      const field = $('#loginIdField');
+      if (field) field.hidden = false;
+      if (idEl) idEl.focus();
+    }
+    if (pwEl) pwEl.select();
+    toast(e.message || '로그인하지 못했습니다', 'error');
+  }
+}
+
+/* ───────────── 비밀번호 변경 / 초기화 ───────────── */
+function openChangePasswordSheet(opts) {
+  const forced = Boolean(opts && opts.forced);
+  openSheet(`
+    <h2 id="sheetTitle">${forced ? '새 비밀번호를 정해 주세요' : '비밀번호 변경'}</h2>
+    <p class="sheet-sub">숫자 4자리로 정합니다. 잊으면 기관 임원이 1234로 초기화할 수 있어요.</p>
+    <div class="field">
+      <label for="pwNow">지금 비밀번호</label>
+      <input type="password" id="pwNow" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="••••" style="letter-spacing:8px;text-align:center;font-size:22px">
+    </div>
+    <div class="field">
+      <label for="pwNew">새 비밀번호</label>
+      <input type="password" id="pwNew" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="••••" style="letter-spacing:8px;text-align:center;font-size:22px">
+    </div>
+    <div class="field">
+      <label for="pwNew2">새 비밀번호 한 번 더</label>
+      <input type="password" id="pwNew2" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="••••" style="letter-spacing:8px;text-align:center;font-size:22px">
+    </div>
+    <div class="sheet-actions">
+      <button class="primary-btn" id="pwSave">저장</button>
+      ${forced ? '' : '<button class="ghost-wide" id="pwCancel">나중에</button>'}
+    </div>
+  `, {
+    onOpen: () => {
+      ['#pwNow', '#pwNew', '#pwNew2'].forEach((sel) => {
+        const el = $(sel);
+        if (el) el.addEventListener('input', () => { el.value = el.value.replace(/\D/g, '').slice(0, 4); });
+      });
+      const now = $('#pwNow');
+      if (now) now.focus();
+      $('#pwSave').addEventListener('click', saveNewPassword);
+      const cancel = $('#pwCancel');
+      if (cancel) cancel.addEventListener('click', closeSheet);
+    },
+  });
+}
+
+async function saveNewPassword() {
+  const current = ($('#pwNow') || {}).value || '';
+  const next = ($('#pwNew') || {}).value || '';
+  const again = ($('#pwNew2') || {}).value || '';
+  if (!/^\d{4}$/.test(current)) { toast('지금 비밀번호(4자리)를 넣어 주세요', 'error'); return; }
+  if (!/^\d{4}$/.test(next)) { toast('새 비밀번호는 숫자 4자리입니다', 'error'); return; }
+  if (next !== again) { toast('새 비밀번호가 서로 다릅니다', 'error'); return; }
+  const btn = $('#pwSave');
+  if (btn) btn.disabled = true;
+  try {
+    await apiPost({
+      action: 'changePassword',
+      token: sessionToken(),
+      currentPassword: current,
+      newPassword: next,
+    });
+    if (S.profile) {
+      S.profile.mustChangePw = false;
+      store.set('g5.profile', S.profile);
+    }
+    closeSheet();
+    toast('비밀번호를 바꿨습니다');
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    toast(e.message || '비밀번호를 바꾸지 못했습니다', 'error');
+  }
 }
 
 /* ───────────── 공지 ───────────── */
@@ -521,8 +725,8 @@ async function submitRsvp(noticeId, status, memo) {
   try {
     const res = await apiPost({
       action: 'submitRsvp',
+      token: sessionToken(),
       noticeId,
-      memberId: S.profile.memberId,
       status,
       memo: nextMemo,
     });
@@ -647,7 +851,9 @@ async function deleteNotice(n) {
 async function loadRsvpSummary(noticeId, el) {
   if (!el) return;
   try {
-    const data = await apiGet({ action: 'getRsvpSummary', noticeId, memberId: S.profile ? S.profile.memberId : '' });
+    const params = { action: 'getRsvpSummary', noticeId, token: sessionToken() };
+    if (S.admin && S.admin.code) params.adminCode = S.admin.code;
+    const data = await apiGet(params);
     el.innerHTML = summaryHtml(data, { full: true });
   } catch (e) {
     el.innerHTML = `<p class="hint">회신 현황을 불러오지 못했습니다. ${esc(e.message || '')}</p>`;
@@ -690,12 +896,14 @@ function summaryHtml(sum, opts) {
     </div>
     <p class="hint">대상 ${counts.total}명 · ${esc(targetLabel(sum.targetDept, String(sum.targetRoles || '').split(',').filter(Boolean)))}</p>
     ${full && deptBars ? `<div class="sheet-section"><h3>기관별</h3>${deptBars}</div>` : ''}
-    ${full ? `
+    ${full ? (sum.canSeeNames === false
+      ? '<p class="hint">이름별 명단은 기관 임원에게만 보입니다.</p>'
+      : `
       <div class="sheet-section"><h3>참석 ${attend.length}명</h3>${listOf(attend, 'a')}</div>
       <div class="sheet-section"><h3>불참 ${absent.length}명</h3>${listOf(absent, 'b')}</div>
       <div class="sheet-section"><h3>미응답 ${pending.length}명</h3>${listOf(pending, '')}</div>
       ${memoLines ? `<div class="sheet-section"><h3>메모</h3>${memoLines}</div>` : ''}
-    ` : ''}`;
+    `) : ''}`;
 }
 
 /* ───────────── 일정 ───────────── */
@@ -822,9 +1030,32 @@ function openMemberEdit(memberId) {
         <div class="hint">기관을 옮기면 5그룹장만 할 수 있습니다.</div></div>` : ''}
       <div class="sheet-actions">
         <button class="primary-btn" id="memberSave">저장</button>
+      </div>
+      <div class="sheet-section">
+        <h3>비밀번호</h3>
+        <p class="hint" style="margin-bottom:8px">잊어버렸을 때 1234로 되돌립니다. 회원은 다음 로그인 때 새 비밀번호를 정하게 됩니다.</p>
+        <button class="ghost-wide" id="memberResetPw">비밀번호 1234로 초기화</button>
       </div>` : '<p class="hint">다른 기관 회원은 수정할 수 없습니다.</p>'}
   `, {
     onOpen: () => {
+      const resetPw = $('#memberResetPw');
+      if (resetPw) resetPw.addEventListener('click', async () => {
+        const ok = await confirmSheet({
+          title: `${m.name}님 비밀번호를 1234로 되돌릴까요?`,
+          message: '지금 쓰던 비밀번호는 없어지고, 로그인 상태도 끊깁니다.',
+          confirmText: '초기화',
+        });
+        if (!ok) return;
+        resetPw.disabled = true;
+        try {
+          await apiPost({ action: 'resetMemberPassword', adminCode: S.admin.code, memberId: m.memberId });
+          toast(`${m.name}님 비밀번호를 1234로 초기화했습니다`);
+          resetPw.disabled = false;
+        } catch (e) {
+          resetPw.disabled = false;
+          toast(e.message || '초기화하지 못했습니다', 'error');
+        }
+      });
       const save = $('#memberSave');
       if (!save) return;
       save.addEventListener('click', async () => {
@@ -845,7 +1076,6 @@ function openMemberEdit(memberId) {
             target.name = res.member.name;
             target.role = res.member.role;
             target.department = res.member.department;
-            store.set('g5.roster', S.roster);
           }
           if (S.profile && S.profile.memberId === m.memberId && res.member) {
             S.profile.name = res.member.name;
@@ -1223,32 +1453,53 @@ async function openRecord(id) {
 
 /* ───────────── 프로필·관리자 시트 ───────────── */
 function openProfileSheet() {
-  const name = S.profile ? S.profile.name : '소속을 선택해 주세요';
+  const name = S.profile ? S.profile.name : '로그인이 필요합니다';
   const dept = S.profile ? (S.profile.department === LEADER_DEPT ? '5그룹장' : S.profile.department) : '';
   const role = S.profile ? S.profile.role : '';
   const admin = S.admin && S.admin.session;
+  const push = pushStatusView();
 
   openSheet(`
     <div class="profile-card">
       <div class="face">${esc((S.profile ? S.profile.name : '?').slice(0, 1))}</div>
       <div>
         <strong id="sheetTitle">${esc(name)}</strong>
-        <small>${esc([dept, role].filter(Boolean).join(' · ')) || '기관과 이름을 고르면 공지를 받을 수 있어요'}</small>
+        <small>${esc([dept, role].filter(Boolean).join(' · ')) || '이름과 비밀번호로 로그인해 주세요'}</small>
       </div>
     </div>
     ${admin ? `<p class="hint" style="margin-top:10px">관리자 권한 열림 · ${esc(permissionLabel(admin.permission))}${admin.permission === 'DEPT_ADMIN' ? ' · ' + esc(admin.department) : ' · 14개 기관'}</p>` : ''}
+    <div class="sheet-section">
+      <h3>🔔 공지 알림</h3>
+      <p class="hint" style="margin-bottom:8px">${esc(push.text)}</p>
+      ${push.button ? `<button class="ghost-wide" id="pushToggle">${esc(push.button)}</button>` : ''}
+    </div>
     <div class="sheet-actions">
-      <button class="ghost-wide" id="changeProfile">소속 변경</button>
+      ${S.profile ? '<button class="ghost-wide" id="changePw">비밀번호 변경</button>' : ''}
+      <button class="ghost-wide" id="changeProfile">${S.profile ? '다른 사람으로 로그인' : '로그인'}</button>
       <button class="ghost-wide" id="adminEntry">${S.admin ? '관리자 코드 관리' : '관리자 코드 입력'}</button>
       <button class="ghost-wide" id="installGuide">홈 화면에 추가하는 방법</button>
       <button class="ghost-wide" id="reloadAll">새로고침</button>
     </div>
-    <p class="hint" style="margin-top:14px;text-align:center">남전도회 5그룹 앱 v${esc(CONFIG.VERSION)} · 서버 v${esc(S.roster.version || '2.3.0')}</p>
+    <p class="hint" style="margin-top:14px;text-align:center">남전도회 5그룹 앱 v${esc(CONFIG.VERSION)} · 서버 v${esc(S.roster.version || '2.5.0')}</p>
   `, {
     onOpen: () => {
-      $('#changeProfile').addEventListener('click', () => {
+      const pw = $('#changePw');
+      if (pw) pw.addEventListener('click', () => openChangePasswordSheet({ forced: false }));
+      $('#changeProfile').addEventListener('click', async () => {
         closeSheet();
+        await logoutMember();
         openGate('');
+      });
+      const pushBtn = $('#pushToggle');
+      if (pushBtn) pushBtn.addEventListener('click', async () => {
+        pushBtn.disabled = true;
+        try {
+          await enablePush();
+        } catch (e) {
+          toast(e.message || '알림을 켜지 못했습니다', 'error');
+        }
+        pushBtn.disabled = false;
+        openProfileSheet();
       });
       $('#adminEntry').addEventListener('click', () => { closeSheet(); openAdminSheet(); });
       $('#installGuide').addEventListener('click', () => { closeSheet(); openInstallGuide(); });
@@ -1259,6 +1510,138 @@ function openProfileSheet() {
         toast('새로고침했습니다');
       });
     },
+  });
+}
+
+async function logoutMember() {
+  const token = sessionToken();
+  S.profile = null;
+  S.admin = null;
+  S.roster = { members: [], departments: S.roster.departments || [], at: 0 };
+  S.notices = [];
+  S.schedule = [];
+  S.content = null;
+  S.push = { supported: S.push.supported, state: 'unknown', token: '', error: '' };
+  store.del('g5.profile');
+  store.del('g5.admin');
+  store.del('g5.content');
+  applyChrome();
+  if (token) {
+    try { await apiPost({ action: 'logout', token }); } catch (e) { /* 이미 만료됐을 수 있음 */ }
+  }
+}
+
+/* ───────────── 웹푸시(FCM) ───────────── */
+function isIOS() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+}
+
+function isStandalone() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function pushSupport() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return { ok: false, reason: 'unsupported' };
+  }
+  if (isIOS() && !isStandalone()) return { ok: false, reason: 'ios-install' };
+  if (!window.firebase) return { ok: false, reason: 'unsupported' };
+  return { ok: true, reason: '' };
+}
+
+function firebaseMessaging() {
+  if (!(window.firebase && window.firebase.messaging)) return null;
+  try {
+    if (!firebase.apps.length) firebase.initializeApp(CONFIG.FIREBASE);
+    return firebase.messaging();
+  } catch (e) {
+    return null;
+  }
+}
+
+function pushStatusView() {
+  const support = pushSupport();
+  if (!support.ok && support.reason === 'ios-install') {
+    return { text: '아이폰은 홈 화면에 추가한 뒤에 알림을 켤 수 있습니다.', button: '홈 화면 추가 방법' };
+  }
+  if (!support.ok) {
+    return { text: '이 브라우저에서는 알림을 켤 수 없습니다. 안드로이드는 Chrome, 아이폰은 홈 화면에 추가한 앱에서 열어 주세요.', button: '' };
+  }
+  if (Notification.permission === 'denied') {
+    return { text: '이 기기에서 알림이 막혀 있습니다. 브라우저 설정에서 알림을 허용해 주세요.', button: '' };
+  }
+  if (S.push.state === 'on') {
+    return { text: '알림이 켜져 있습니다. 새 공지가 올라오면 잠금화면에 표시됩니다.', button: '알림 다시 연결' };
+  }
+  if (Notification.permission === 'granted') {
+    return { text: '알림 권한은 허용되어 있습니다. 한 번만 연결해 주세요.', button: '알림 켜기' };
+  }
+  return { text: '공지가 올라오면 잠금화면에 알려 드립니다.', button: '🔔 알림 켜기' };
+}
+
+async function enablePush() {
+  const support = pushSupport();
+  if (!support.ok) {
+    if (support.reason === 'ios-install') { openInstallGuide(); return; }
+    throw new Error('이 브라우저에서는 알림을 켤 수 없습니다.');
+  }
+  if (!S.profile) throw new Error('먼저 로그인해 주세요.');
+
+  const permission = Notification.permission === 'granted'
+    ? 'granted'
+    : await Notification.requestPermission();
+  if (permission !== 'granted') throw new Error('알림 권한을 허용해야 받을 수 있습니다.');
+
+  const messaging = firebaseMessaging();
+  if (!messaging) throw new Error('알림 모듈을 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
+
+  const reg = await navigator.serviceWorker.ready;
+  const token = await messaging.getToken({ vapidKey: CONFIG.VAPID_KEY, serviceWorkerRegistration: reg });
+  if (!token) throw new Error('알림 토큰을 받지 못했습니다.');
+
+  await apiPost({
+    action: 'registerToken',
+    token,
+    platform: 'web',
+    sessionToken: sessionToken(),
+    deviceName: `${isIOS() ? 'iPhone' : 'Android/PC'} · ${(navigator.userAgent.match(/(Chrome|Safari|Firefox|Edge)\/[\d.]+/) || [''])[0]}`,
+  });
+  S.push = { supported: true, state: 'on', token, error: '' };
+  store.set('g5.push', { state: 'on' });
+  toast('알림을 켰습니다');
+}
+
+/** 앱을 열 때마다 토큰을 조용히 다시 등록해 둡니다(토큰이 바뀌어도 유지). */
+async function syncPushToken() {
+  const support = pushSupport();
+  if (!support.ok || !S.profile) return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const messaging = firebaseMessaging();
+    if (!messaging) return;
+    const reg = await navigator.serviceWorker.ready;
+    const token = await messaging.getToken({ vapidKey: CONFIG.VAPID_KEY, serviceWorkerRegistration: reg });
+    if (!token) return;
+    S.push = { supported: true, state: 'on', token, error: '' };
+    await apiPost({
+      action: 'registerToken',
+      token,
+      platform: 'web',
+      sessionToken: sessionToken(),
+      deviceName: `${isIOS() ? 'iPhone' : 'Android/PC'}`,
+    });
+  } catch (e) {
+    S.push.state = S.push.state === 'on' ? 'on' : 'unknown';
+  }
+}
+
+function bindForegroundPush() {
+  const messaging = firebaseMessaging();
+  if (!messaging || !messaging.onMessage) return;
+  messaging.onMessage((payload) => {
+    const data = (payload && payload.data) || {};
+    toast(data.title ? `${data.title}` : '새 공지가 올라왔습니다');
+    loadContent({ force: true });
   });
 }
 
@@ -1289,6 +1672,7 @@ function openAdminSheet() {
           store.set('g5.admin', S.admin);
           closeSheet();
           applyChrome();
+          await loadRoster();
           await loadContent({ force: true });
           toast(`${res.session.name} · ${permissionLabel(res.session.permission)} 권한이 열렸습니다`);
           if (S.tab === 'admin') { writeRendered = false; renderAdmin(); }
@@ -1305,6 +1689,7 @@ function openAdminSheet() {
         writeRendered = false;
         closeSheet();
         applyChrome();
+        await loadRoster();
         await loadContent({ force: true });
         toast('관리자 권한을 닫았습니다');
       });
@@ -1488,6 +1873,7 @@ function bindEvents() {
     S.records = null;
     writeRendered = false;
     applyChrome();
+    await loadRoster();
     await loadContent({ force: true });
     toast('관리자 권한을 닫았습니다');
   });
@@ -1518,19 +1904,26 @@ function bindEvents() {
     if (!b) return;
     S.gateDept = b.dataset.dept;
     S.gateQuery = '';
+    S.hints = [];
+    S.hintQuery = '';
     renderGate();
+    const input = $('#gateSearch');
+    if (input) { input.value = ''; input.focus(); }
   });
   $('#gateBack').addEventListener('click', () => {
     S.gateDept = '';
+    S.gateQuery = '';
+    S.hints = [];
+    S.hintQuery = '';
     renderGate();
   });
   $('#gateSearch').addEventListener('input', (e) => {
     S.gateQuery = e.target.value;
-    renderGate();
+    scheduleHints();
   });
   $('#gateNames').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-member]');
-    if (b) chooseProfile(b.dataset.member);
+    const b = e.target.closest('[data-name]');
+    if (b) openLoginSheet(b.dataset.name);
   });
   $('#gateAdmin').addEventListener('click', openAdminSheet);
 }
@@ -1551,30 +1944,47 @@ function start() {
 
   bindEvents();
   registerServiceWorker();
+  bindForegroundPush();
+
+  // 이전 버전(비밀번호 없던 시절)의 프로필·명단 캐시는 지웁니다.
+  if (S.profile && !S.profile.token) {
+    S.profile = null;
+    store.del('g5.profile');
+  }
+  store.del('g5.roster');
+
   applyChrome();
   setTab(S.tab);
+  loadDirectory().then(() => {
+    if (!S.profile) renderGate();
+  });
 
   if (!S.profile) {
     openGate();
   } else {
-    openApp(true).then(() => {
-      if (noticeParam) {
-        const n = S.notices.find((x) => x.id === noticeParam);
-        if (n) renderNoticeSheet(n);
-        history.replaceState(null, '', location.pathname);
-      }
-    });
+    const token = sessionToken();
+    apiGet({ action: 'me', token })
+      .then(async (res) => {
+        S.profile = Object.assign({}, res.member, { token, mustChangePw: Boolean(res.mustChangePw) });
+        store.set('g5.profile', S.profile);
+        applyChrome();
+        await openApp(true);
+        if (noticeParam) {
+          const n = S.notices.find((x) => x.id === noticeParam);
+          if (n) renderNoticeSheet(n);
+          history.replaceState(null, '', location.pathname);
+        }
+        syncPushToken();
+        if (res.mustChangePw) openChangePasswordSheet({ forced: true });
+      })
+      .catch(() => {
+        if (!S.profile) openGate();
+      });
   }
-
-  loadRoster().then((ok) => {
-    if (!S.profile) renderGate();
-    if (!ok) toast('명단을 불러오지 못했습니다. 연결을 확인해 주세요', 'error');
-    else if (S.profile) renderNotices();
-  });
 
   if (shouldShowInstall()) {
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    if (ios) installTimer = setTimeout(() => showInstall('ios'), 2200);
+    if (ios && !isStandalone()) installTimer = setTimeout(() => showInstall('ios'), 2200);
   }
 }
 
