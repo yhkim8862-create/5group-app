@@ -1201,7 +1201,7 @@ function renderWrite() {
     </div>
 
     <button class="primary-btn" id="sendBtn">공지 발송</button>
-    <p class="helper">발송하면 시트에 저장되고 회원 앱 공지에 바로 보입니다. 웹푸시를 연결하기 전까지 잠금화면 알림은 나가지 않습니다.</p>
+    <p class="helper">발송하면 시트에 저장되고 회원 앱 공지에 바로 보입니다. 알림을 켠 회원에게는 잠금화면 알림도 함께 나갑니다.</p>
   `;
   writeRendered = true;
 
@@ -1368,7 +1368,7 @@ async function sendNotice() {
       targetDept: target.targetDept,
       targetRoles: target.roles.join(','),
       rsvpEnabled: rsvpEffective(),
-      sendPush: false,
+      sendPush: true,
     });
     toast('공지를 보냈습니다 · ' + targetLabel(res.targetDept, String(res.targetRoles || '').split(',').filter(Boolean)));
     S.write.title = '';
