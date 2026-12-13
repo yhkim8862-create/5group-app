@@ -639,7 +639,7 @@ button { cursor: pointer; border: 0; background: none; }
 
 /* ── 숫자 4자리 비밀번호 입력 ───────────────────────────── */
 .field input.pin {
-  letter-spacing: 10px;
+  letter-spacing: normal;
   text-align: center;
   font-size: 22px;
   font-weight: 700;

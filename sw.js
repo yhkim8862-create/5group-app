@@ -8,7 +8,7 @@
  *    - 서버(Apps Script)는 data-only 메시지를 보내고, 이 파일이 알림을 그립니다.
  */
 
-const VERSION = 'g5-pwa-1.1.0-b6';
+const VERSION = 'g5-pwa-1.1.0-b7';
 const CACHE = VERSION;
 const SHELL = [
   './',
