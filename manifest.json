@@ -1,0 +1,26 @@
+{
+  "name": "남전도회 5그룹",
+  "short_name": "5그룹",
+  "description": "연세중앙교회 남전도회 5그룹 — 공지 · 일정 · 성경읽기 · 회원관리",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./?source=pwa",
+  "scope": "./",
+  "id": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "orientation": "portrait",
+  "theme_color": "#12233E",
+  "background_color": "#12233E",
+  "categories": ["productivity", "lifestyle"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "공지", "short_name": "공지", "url": "./?tab=notices", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "일정", "short_name": "일정", "url": "./?tab=schedule", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "성경읽기", "short_name": "성경", "url": "./?tab=bible", "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

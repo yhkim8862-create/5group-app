@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5">
+<title>남전도회 5그룹</title>
+<meta name="description" content="연세중앙교회 남전도회 5그룹 — 공지 · 일정 · 성경읽기 · 회원관리">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="theme-color" content="#12233E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="5그룹">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<link rel="stylesheet" href="./styles.css?v=1.0.0-b4">
+<script>
+/* 화면 오류 수집(진단용): 브라우저 콘솔 오류를 기기에 남겨 두고, 지원 시 확인합니다. */
+window.__g5errors = [];
+window.addEventListener('error', function (e) { window.__g5errors.push(String(e.message || e.error)); });
+window.addEventListener('unhandledrejection', function (e) { window.__g5errors.push(String(e.reason)); });
+</script>
+</head>
+<body>
+
+<div class="phone" id="phone">
+
+  <!-- 상단 헤더 -->
+  <header class="appbar" id="appbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">5</span>
+      <div class="brand-text">
+        <strong>남전도회 5그룹</strong>
+        <small>연세중앙교회</small>
+      </div>
+    </div>
+    <div class="appbar-right">
+      <span class="admin-dot" id="adminDot" hidden title="관리자 권한"></span>
+      <button class="badge-btn" id="profileBadge" aria-label="내 소속·설정">
+        <span class="badge-face" id="badgeFace">?</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 본문 -->
+  <main class="main" id="main">
+
+    <!-- 📢 공지 -->
+    <section class="view" id="view-notices" data-view="notices">
+      <div class="view-head">
+        <h2>공지</h2>
+        <button class="ghost-btn" id="refreshBtn" aria-label="새로고침">↻</button>
+      </div>
+      <div class="chips" id="noticeFilters" role="tablist" aria-label="공지 필터"></div>
+      <div class="stack" id="noticeList"></div>
+    </section>
+
+    <!-- 📅 일정 -->
+    <section class="view" id="view-schedule" data-view="schedule" hidden>
+      <div class="view-head">
+        <h2>일정</h2>
+      </div>
+      <div class="stack" id="scheduleList"></div>
+    </section>
+
+    <!-- 📖 성경읽기 -->
+    <section class="view" id="view-bible" data-view="bible" hidden>
+      <div class="view-head">
+        <h2>성경읽기</h2>
+        <button class="ghost-btn" id="bibleNewWindow" aria-label="새 창으로 열기">↗</button>
+      </div>
+      <div class="bible-wrap">
+        <div class="bible-loading" id="bibleLoading">
+          <div class="spinner" aria-hidden="true"></div>
+          <p>52남 성경읽기를 불러오는 중…</p>
+        </div>
+        <iframe id="bibleFrame" title="2027 제52남전도회 성경읽기" data-src="https://yhkim8862-create.github.io/52men-bible/" loading="lazy" referrerpolicy="no-referrer"></iframe>
+      </div>
+      <p class="helper">불러오지 못하면 오른쪽 위 ↗ 를 눌러 새 창으로 여세요.</p>
+    </section>
+
+    <!-- 👥 회원관리 -->
+    <section class="view" id="view-members" data-view="members" hidden>
+      <div class="view-head">
+        <h2>회원관리</h2>
+        <span class="scope-tag" id="memberScope"></span>
+      </div>
+      <div class="search-row">
+        <input type="search" id="memberSearch" placeholder="이름 또는 교적ID 검색" autocomplete="off" enterkeyhint="search">
+      </div>
+      <div class="chips chips-scroll" id="memberDepts"></div>
+      <div class="list-meta" id="memberCount"></div>
+      <div class="stack" id="memberList"></div>
+    </section>
+
+    <!-- ✍️ 공지·기록관리 -->
+    <section class="view" id="view-admin" data-view="admin" hidden>
+      <div class="view-head">
+        <h2>공지·기록관리</h2>
+        <button class="ghost-btn text" id="adminLogout">로그아웃</button>
+      </div>
+      <div class="segmented" id="adminTabs" role="tablist">
+        <button class="active" data-admin-tab="write" role="tab">✍️ 공지 발송</button>
+        <button data-admin-tab="records" role="tab">📊 기록관리</button>
+      </div>
+      <div id="adminWrite"></div>
+      <div id="adminRecords" hidden></div>
+    </section>
+
+  </main>
+
+  <!-- 설치 안내 배너 -->
+  <div class="install-banner" id="installBanner" hidden>
+    <div class="install-copy" id="installCopy"></div>
+    <button class="install-btn" id="installAction">설치</button>
+    <button class="install-close" id="installClose" aria-label="배너 닫기">✕</button>
+  </div>
+
+  <!-- 하단 탭 -->
+  <nav class="tabbar" id="tabbar" aria-label="주요 화면">
+    <button data-tab="notices" class="active" aria-current="page">
+      <span class="tab-ico" aria-hidden="true">📢</span><span class="tab-label">공지</span>
+    </button>
+    <button data-tab="schedule">
+      <span class="tab-ico" aria-hidden="true">📅</span><span class="tab-label">일정</span>
+    </button>
+    <button data-tab="bible">
+      <span class="tab-ico" aria-hidden="true">📖</span><span class="tab-label">성경</span>
+    </button>
+    <button data-tab="members" id="tabMembers" hidden>
+      <span class="tab-ico" aria-hidden="true">👥</span><span class="tab-label">회원</span>
+    </button>
+    <button data-tab="admin" id="tabAdmin" hidden>
+      <span class="tab-ico" aria-hidden="true">✍️</span><span class="tab-label">관리</span>
+    </button>
+  </nav>
+
+  <!-- 첫 진입: 소속 선택 -->
+  <div class="gate" id="gate" hidden>
+    <div class="gate-inner">
+      <div class="gate-logo">5</div>
+      <h1>남전도회 5그룹</h1>
+      <p class="gate-sub">연세중앙교회 · 공지 · 일정 · 성경읽기</p>
+
+      <div class="gate-step" id="gateDeptStep">
+        <label class="gate-label">소속 기관을 선택하세요</label>
+        <div class="dept-grid" id="gateDepts"></div>
+      </div>
+
+      <div class="gate-step" id="gateNameStep" hidden>
+        <div class="gate-name-head">
+          <button class="gate-back" id="gateBack" aria-label="기관 다시 선택">‹</button>
+          <strong id="gateDeptName"></strong>
+        </div>
+        <input type="search" id="gateSearch" placeholder="이름 검색" autocomplete="off" enterkeyhint="search">
+        <div class="name-list" id="gateNames"></div>
+      </div>
+
+      <p class="gate-note" id="gateNote">한 번 고르면 이 기기에 저장됩니다. 오른쪽 위 이름 배지로 언제든 바꿀 수 있어요.</p>
+      <button class="gate-admin" id="gateAdmin">관리자 코드 입력</button>
+    </div>
+  </div>
+
+  <!-- 시트·토스트 -->
+  <div class="sheet-backdrop" id="sheetBackdrop" hidden>
+    <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <noscript>
+    <div class="noscript">이 앱을 쓰려면 자바스크립트를 켜 주세요.</div>
+  </noscript>
+</div>
+
+<script src="./app.js?v=1.0.0-b4"></script>
+</body>
+</html>
